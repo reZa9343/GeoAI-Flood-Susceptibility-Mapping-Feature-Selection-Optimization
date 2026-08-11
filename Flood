@@ -1,0 +1,31 @@
+# GeoAI-Based Flood Susceptibility Mapping Using Feature Selection and Optimized Deep Learning
+
+## Overview
+
+This repository contains the implementation of a GeoAI-based framework developed for flood susceptibility mapping (FSM), based on my published research study on integrating ensemble feature selection, deep learning, and metaheuristic optimization for flood prediction.
+
+The proposed framework was developed to address two major challenges in flood susceptibility mapping: uncertainty in feature selection and suboptimal configuration of deep learning models. The workflow integrates multiple feature selection techniques with an optimized Long Short-Term Memory (LSTM) model to improve prediction accuracy and model reliability.
+
+The study was conducted in Khuzestan Province, Iran, using 19 environmental conditioning factors derived from multi-source geospatial datasets. The framework includes feature selection, deep learning modeling, hyperparameter optimization, model validation, and generation of the final flood susceptibility map.
+
+I independently developed and implemented the computational workflow, including data preprocessing, machine learning/deep learning modeling, feature selection analysis, metaheuristic optimization, model evaluation, and spatial prediction.
+
+The optimized models were evaluated using multiple performance metrics, and the best-performing model was used to identify flood-prone areas and support disaster risk reduction applications.
+
+## Related Publication
+
+This repository is associated with the following research article:
+
+**Feature selection uncertainty and suboptimal model configuration in flood susceptibility mapping (FSM): An integrated GeoAI framework using optimized deep learning**
+
+[https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0347858]
+## Main Workflow
+
+The developed framework consists of the following stages:
+
+1. Preparation of flood conditioning factors from geospatial datasets
+2. Ensemble-based feature selection
+3. Baseline LSTM model development
+4. Hyperparameter optimization using metaheuristic algorithms
+5. Model validation and performance comparison
+6. Flood susceptibility mapping
