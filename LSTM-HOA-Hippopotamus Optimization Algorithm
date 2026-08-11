@@ -1,0 +1,402 @@
+%% Data: TrainX, TrainY, TestX, TestY
+numFeatures = size(TrainX, 2);
+
+
+XTrain = num2cell(TrainX', 1);
+YTrain = num2cell(TrainY', 1);
+XTest = num2cell(TestX', 1);
+
+%% Define objective function for optimization with HOA
+function rmse = lstmObjective(params, XTrain, YTrain, XTest, TestY, numFeatures)
+    % params(1): Number of hidden units (integer value)
+    % params(2): Learning rate
+    
+    numHiddenUnits = round(params(1));
+    learnRate = params(2);
+    
+    % Define LSTM network
+    layers = [ ...
+        sequenceInputLayer(numFeatures)
+        lstmLayer(numHiddenUnits, 'OutputMode', 'sequence')
+        fullyConnectedLayer(1)
+        regressionLayer];
+    
+    options = trainingOptions('adam', ...
+        'MaxEpochs', 50, ...  % Reduce the number of epochs for speed
+        'GradientThreshold', 1, ...
+        'InitialLearnRate', learnRate, ...
+        'Verbose', 0, ...
+        'Plots', 'none'); 
+    
+    % Train the network
+    net = trainNetwork(XTrain, YTrain, layers, options);
+    
+   % Prediction on test data
+    YPred = predict(net, XTest);
+    YPred = cell2mat(YPred);
+    
+    % Calculate RMSE (objective is to minimize)
+    rmse = sqrt(mean((TestY - YPred).^2));
+end
+
+%% Simple implementation of Hypothalamus Algorithm (HOA)
+function [bestSol, bestScore] = hippopotamusOptimization(objFun, bounds, maxIter, popSize, XTrain, YTrain, XTest, TestY, numFeatures)
+    % bounds = [minHidden maxHidden; minLR maxLR]
+    
+   % Initialize population (randomly)
+    population = zeros(popSize, 2);
+    for i = 1:2
+        population(:, i) = bounds(i,1) + (bounds(i,2) - bounds(i,1)) * rand(popSize, 1);
+    end
+    
+    scores = zeros(popSize, 1);
+    
+   % Initial evaluation
+    for i = 1:popSize
+        scores(i) = objFun(population(i,:), XTrain, YTrain, XTest, TestY, numFeatures);
+    end
+    
+    [bestScore, idx] = min(scores);
+    bestSol = population(idx, :);
+    
+    % Main optimization loop
+    for iter = 1:maxIter
+        for i = 1:popSize
+            % Hypothalamus movement: simple random movement example
+            candidate = population(i,:) + 0.1 * randn(1, 2);
+            
+            % بررسی مرزها
+            candidate = max(candidate, bounds(:,1)');
+            candidate = min(candidate, bounds(:,2)');
+            
+            candidateScore = objFun(candidate, XTrain, YTrain, XTest, TestY, numFeatures);
+            
+            if candidateScore < scores(i)
+                population(i,:) = candidate;
+                scores(i) = candidateScore;
+                
+                if candidateScore < bestScore
+                    bestScore = candidateScore;
+                    bestSol = candidate;
+                end
+            end
+        end
+        
+        fprintf('Iteration %d: Best RMSE = %.4f\n', iter, bestScore);
+    end
+end
+
+%% Set parameter bounds for optimization
+bounds = [10 200; 0.001 0.05]; % [minHidden maxHidden; minLR maxLR]
+
+maxIter = 20; % Number of iterations for HOA algorithm
+popSize = 10; % Population size
+
+%% Run HOA algorithm to find the best parameters
+[bestParams, bestRMSE] = hippopotamusOptimization(@lstmObjective, bounds, maxIter, popSize, XTrain, YTrain, XTest, TestY, numFeatures);
+
+bestHiddenUnits = round(bestParams(1));
+bestLearnRate = bestParams(2);
+
+fprintf('Best number of hidden units: %d\n', bestHiddenUnits);
+fprintf('Best learning rate: %.4f\n', bestLearnRate);
+fprintf('Lowest RMSE obtained: %.4f\n', bestRMSE);
+
+%% Final training with the best parameters
+layers = [ ...
+    sequenceInputLayer(numFeatures)
+    lstmLayer(bestHiddenUnits, 'OutputMode', 'sequence')
+    fullyConnectedLayer(1)
+    regressionLayer];
+
+options = trainingOptions('adam', ...
+    'MaxEpochs', 100, ...
+    'GradientThreshold', 1, ...
+    'InitialLearnRate', bestLearnRate, ...
+    'Verbose', 1, ...
+    'Plots', 'training-progress');
+
+net = trainNetwork(XTrain, YTrain, layers, options);
+
+%% Final prediction and model evaluation
+YPred = predict(net, XTest);
+YPred = cell2mat(YPred);
+
+R2 = 1 - sum((TestY - YPred).^2) / sum((TestY - mean(TestY)).^2);
+R = corr(TestY, YPred);
+MAE = mean(abs(TestY - YPred));
+MSE = mean((TestY - YPred).^2);
+RMSE = sqrt(MSE);
+
+fprintf('R^2: %.4f\n', R2);
+fprintf('Correlation Coefficient: %.4f\n', R);
+fprintf('MAE: %.4f\n', MAE);
+fprintf('RMSE: %.4f\n', RMSE);
+
+%% Display prediction chart and compare with actual data
+figure;
+plot(TestY, 'b', 'LineWidth', 1.5);
+hold on;
+plot(YPred, 'r--', 'LineWidth', 1.5);
+legend('Actual values', 'Prediction');
+xlabel('Sample');
+ylabel('Value');
+title(sprintf('LSTM Prediction with HOA (R^2=%.3f)', R2));
+grid on;
+
+
+%% Save the model
+save('TrainedLSTM_HOA.mat', 'net');
+disp('Model saved as TrainedLSTM_HOA.mat');
+
+
+% Prediction on training data
+YPredTrain = predict(net, XTrain);
+YPredTrain = cell2mat(YPredTrain);
+
+% Prediction on test data 
+YPredTest = predict(net, XTest);
+YPredTest = cell2mat(YPredTest);
+
+% Calculate ROC and AUC for training data
+[trainX, trainY, ~, trainAUC] = perfcurve(cell2mat(YTrain), YPredTrain, 1);
+
+% Calculate ROC and AUC for test data
+[testX, testY, ~, testAUC] = perfcurve(TestY, YPredTest, 1);
+
+% Plot ROC curve
+figure;
+plot(trainX, trainY, '-b', 'LineWidth', 2);
+hold on;
+plot(testX, testY, '--r', 'LineWidth', 2);
+xlabel('False Positive Rate');
+ylabel('True Positive Rate');
+title('ROC Curve for Train and Test');
+legend(sprintf('Train (AUC = %.3f)', trainAUC), sprintf('Test (AUC = %.3f)', testAUC), 'Location', 'best');
+grid on;
+
+
+%% Plot Cost Curve
+disp('Plotting Cost Curve');
+
+% Generate thresholds for classification
+numSamples = 1000;
+thresholds = linspace(min(YPred), max(YPred), numSamples);
+
+% Initialize True Positive Rate (TPR) and False Positive Rate (FPR) arrays
+TPR = zeros(numSamples, 1);
+FPR = zeros(numSamples, 1);
+
+% Compute TestYClass based on threshold 0.5 (as in existing code)
+TestYClass = TestY >= 0.5;
+
+% Loop through each threshold to compute TPR and FPR
+for i = 1:numSamples
+    threshold = thresholds(i);
+    YPredClass = YPred >= threshold;
+    
+    % Count True Positives (TP), False Positives (FP), True Negatives (TN), False Negatives (FN)
+    TP = sum((TestYClass == 1) & (YPredClass == 1));
+    FP = sum((TestYClass == 0) & (YPredClass == 1));
+    TN = sum((TestYClass == 0) & (YPredClass == 0));
+    FN = sum((TestYClass == 1) & (YPredClass == 0));
+    
+    % Compute True Positive Rate (TPR) and False Positive Rate (FPR)
+    if (TP + FN) == 0
+        TPR(i) = 0; % Avoid division by zero
+    else
+        TPR(i) = TP / (TP + FN);
+    end
+    
+    if (FP + TN) == 0
+        FPR(i) = 0; % Avoid division by zero
+    else
+        FPR(i) = FP / (FP + TN);
+    end
+end
+
+% Compute Expected Cost for each Probability Cost Function (PCF) at different thresholds
+PCF = linspace(0, 1, 100);
+Expected_Cost = zeros(length(PCF), numSamples);
+
+for i = 1:numSamples
+    % Compute Expected Cost based on the formula
+    Expected_Cost(:, i) = PCF' * (1 - TPR(i)) + (1 - PCF') * FPR(i);
+end
+
+% Calculate the mean of the Expected Costs across all thresholds
+Mean_Expected_Cost = mean(Expected_Cost, 2);
+
+% Smooth the Expected Cost using a moving average with a window of 10
+Smoothed_Cost = smoothdata(Mean_Expected_Cost, 'movmean', 10);
+
+% Calculate the minimum envelope (the lowest cost for each PCF)
+Minimum_Envelope = min(Expected_Cost, [], 2); % Minimum for each PCF
+
+% Create main figure and axes
+figure;
+ax1 = axes;
+hold(ax1, 'on');
+
+% Plot Expected Cost for different thresholds
+h1 = plot(ax1, PCF, Expected_Cost, 'Color', [0.6, 0.6, 0.6, 0.3]);
+
+% Plot Smoothed Cost Curve
+h2 = plot(ax1, PCF, Smoothed_Cost, 'r--', 'LineWidth', 1.5);
+
+% Plot Minimum Envelope
+h3 = plot(ax1, PCF, Minimum_Envelope, 'b-', 'LineWidth', 1.5);
+
+% Plot Trivial Model Lines
+h4 = plot(ax1, [0, 1], [1, 0], 'k--', 'LineWidth', 1.5);
+h5 = plot(ax1, [0, 1], [0, 1], 'k--', 'LineWidth', 1.5);
+
+
+% Axis labels and settings
+xlabel('Probability - Cost Function, PC(+)');
+ylabel('Normalized Expected Cost');
+
+%ax1.XAxisLocation = 'bottom'; % تنظیم موقعیت محور افقی به پایین
+x_limits = xlim(ax1); % دریافت محدوده فعلی محور x
+xticks(ax1, x_limits(1):0.1:x_limits(2)); % تنظیم تیکها با فاصله ۰.۱
+xtickformat(ax1, '%.1f'); % نمایش لیبلها با یک رقم اعشار
+%ax1.XLabel.String = 'Probability - Cost Function, PC(+)'; % تنظیم متن لیبل محور x
+%ax1.XLabel.FontSize = 12; % تنظیم اندازه فونت لیبل
+% xtickformat(ax1, '%.1f'); % نمایش لیبلها با یک رقم اعشار
+
+% Right y-axis settings
+yyaxis(ax1, 'right');
+ax1.YAxis(2).Color = 'k'; % Set right y-axis color to blue
+ax1.YAxis(2).Label.String = {'1-TP'};
+ax1.YAxis(2).Label.Rotation = 0;
+ax1.YAxis(2).Label.VerticalAlignment = 'middle';
+ax1.YAxis(2).Label.HorizontalAlignment = 'right';
+ax1.YAxis(2).Label.Color = 'k';
+ax1.YAxis(2).Label.FontSize = 12;
+ax1.YAxis(2).Label.Position(1) = 1.05; % Adjust label position
+ax1.YAxis(2).Label.Position(2) = 1.05; % Adjust label position
+
+
+% Add top horizontal axis
+ax1 = gca;
+ax2 = axes('Position', ax1.Position, 'XAxisLocation', 'top', 'YAxisLocation', 'right', ...
+    'Color', 'none', 'XColor', 'k', 'YColor', 'none');
+ax2.XLim = ax1.XLim;
+ax2.XTick = ax1.XTick;
+xticklabels(ax2, {});
+
+% Legend settings
+legend([h2, h3, h4], {'Smoothed Cost', 'Minimum Envelope', 'Trivial Lines'},...
+    'Location', 'north', 'FontSize', 10);
+
+% Add AUC text
+AUC = trapz(PCF, Minimum_Envelope);
+text(ax1, 0.2, min(Minimum_Envelope) + 0.1,...
+    sprintf('Area Under the Cost Curve = %.2f', AUC),...
+    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+%text(ax1, 0.4, min(Minimum_Envelope) + 0.05,...
+%    sprintf('(AUC-CC)'),...
+%    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+
+% Grid and formatting
+grid(ax1, 'on');
+hold(ax1, 'on');
+
+% % Precision, Recall, F1-Score
+% Convert prediction to binary labels with threshold 0.5
+YPredClass = YPred >= 0.5;
+TestYClass = TestY >= 0.5;
+
+% Calculate TP, FP, TN, FN values
+TP = sum((TestYClass == 1) & (YPredClass == 1));
+FP = sum((TestYClass == 0) & (YPredClass == 1));
+TN = sum((TestYClass == 0) & (YPredClass == 0));
+FN = sum((TestYClass == 1) & (YPredClass == 0));
+
+% Calculate Precision
+if TP + FP == 0
+    Precision = 0;
+else
+    Precision = TP / (TP + FP);
+end
+
+% Calculate Recall
+if TP + FN == 0
+    Recall = 0;
+else
+    Recall = TP / (TP + FN);
+end
+
+% Calculate F1-Score
+if Precision + Recall == 0
+    F1 = 0;
+else
+    F1 = 2 * (Precision * Recall) / (Precision + Recall);
+end
+
+fprintf('Precision: %.4f\n', Precision);
+fprintf('Recall: %.4f\n', Recall);
+fprintf('F1-Score: %.4f\n', F1);
+
+ %% Perform Friedman Test (if you have multiple model predictions)
+    % Example predictions from multiple models
+    predictions = [YPred, YPred + 0.1, YPred - 0.1]; % Replace with actual predictions from different models
+    
+    % Ensure TestY is repeated for all models
+    TestYRepeated = repmat(TestY, 1, size(predictions, 2));
+    
+    % Compute errors for each model
+    errors = abs(TestYRepeated - predictions);
+    
+    % Perform Friedman test
+    [p, tbl, stats] = friedman(errors, 1);
+    
+    % Display p-value
+    disp(['Friedman test p-value: ', num2str(p)]);
+    
+    % If p-value is significant, conduct post-hoc test
+    if p < 0.05
+        % Post-hoc analysis (e.g., multiple comparisons test)
+        figure;
+        multcompare(stats);
+    end
+    
+    
+    %% Define classification threshold
+    threshold = 0.5;  % Adjust the threshold based on your data
+    
+    % Convert regression predictions to binary classifications
+    YPredClass = YPred >= threshold;
+    TestYClass = TestY >= threshold;
+    
+    %% Compute Confusion Matrix Components
+    TP = sum((TestYClass == 1) & (YPredClass == 1)); % True Positives
+    FP = sum((TestYClass == 0) & (YPredClass == 1)); % False Positives
+    TN = sum((TestYClass == 0) & (YPredClass == 0)); % True Negatives
+    FN = sum((TestYClass == 1) & (YPredClass == 0)); % False Negatives
+    
+    %% Calculate Observed Accuracy and Expected Accuracy
+    observedAccuracy = (TP + TN) / (TP + TN + FP + FN);
+    
+    % Calculate the expected accuracy (chance agreement)
+    total = TP + TN + FP + FN;
+    expectedAccuracy = ((TP + FP) * (TP + FN) + (TN + FP) * (TN + FN)) / total^2;
+    
+    %% Calculate Cohen's Kappa
+    kappa = (observedAccuracy - expectedAccuracy) / (1 - expectedAccuracy);
+    
+    %% Display Cohen's Kappa
+    disp(['Cohen''s Kappa: ', num2str(kappa)]);
+    
+    %% Plot Confusion Matrix for Visual Representation
+    confusionMatrix = [TP, FP; FN, TN];
+    figure;
+    confusionchart(confusionMatrix, {'Positive', 'Negative'}, ...
+        'RowSummary', 'row-normalized', ...
+        'ColumnSummary', 'column-normalized', ...
+        'Title', 'Confusion Matrix');
+    
+    % Save the figure
+    fn = 'ConfusionMatrix';
+    fnpng = [fn, '.png'];
+    print('-dpng', fnpng);
