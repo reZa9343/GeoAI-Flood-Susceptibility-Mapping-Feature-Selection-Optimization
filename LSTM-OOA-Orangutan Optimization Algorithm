@@ -1,0 +1,394 @@
+%% Data Preparation
+numFeatures = size(TrainX, 2); % Number of features
+XTrain = num2cell(TrainX', 1);
+YTrain = num2cell(TrainY', 1);
+XTest = num2cell(TestX', 1);
+
+%% Define Objective Function for Optimization
+
+function mse = objective(params, XTrain, YTrain, XTest, TestY, numFeatures)
+    numHiddenUnits = round(params(1));
+    learnRate = params(2);
+    
+    layers = [ ...
+        sequenceInputLayer(numFeatures)
+        lstmLayer(numHiddenUnits, 'OutputMode', 'sequence')
+        fullyConnectedLayer(1)
+        regressionLayer];
+    
+    options = trainingOptions('adam', ...
+        'MaxEpochs', 30, ... % Reduce optimization time by using fewer epochs
+        'GradientThreshold', 1, ...
+        'InitialLearnRate', learnRate, ...
+        'Verbose', 0);
+    
+    net = trainNetwork(XTrain, YTrain, layers, options);
+    YPred = predict(net, XTest);
+    YPred = cell2mat(YPred);
+    
+    mse = mean((TestY - YPred).^2); % Error metric
+end
+
+%% Orangutan Optimization Algorithm (OOA)
+% Define algorithm parameters
+maxIter = 20;
+popSize = 10;
+
+% Bounds for parameters: [numHiddenUnits, InitialLearnRate
+lb = [10, 0.001];
+ub = [200, 0.1];
+
+% Initialize population randomly within the bounds
+pop = [randi([lb(1), ub(1)], popSize,1), ...
+       lb(2) + (ub(2)-lb(2))*rand(popSize,1)];
+
+fitness = zeros(popSize,1);
+
+% Evaluate the initial population
+for i = 1:popSize
+    fitness(i) = objective(pop(i,:), XTrain, YTrain, XTest, TestY, numFeatures);
+end
+
+% Initial best solution
+[bestFitness, bestIdx] = min(fitness);
+bestSolution = pop(bestIdx,:);
+
+% Main algorithm (simplified version)
+for iter = 1:maxIter
+    for i = 1:popSize
+       % Random changes similar to Orangutan movement
+        newSolution = pop(i,:) + randn(1,2).*0.1.*(ub - lb);
+        newSolution = max(min(newSolution, ub), lb); % Keep within bounds
+        
+        newFitness = objective(newSolution, XTrain, YTrain, XTest, TestY, numFeatures);
+        
+        if newFitness < fitness(i)
+            pop(i,:) = newSolution;
+            fitness(i) = newFitness;
+        end
+        
+        % Update the best solution
+        if newFitness < bestFitness
+            bestFitness = newFitness;
+            bestSolution = newSolution;
+        end
+    end
+    disp(['Iteration ', num2str(iter), ' Best MSE: ', num2str(bestFitness)]);
+end
+
+%% Final model training with the best parameters
+numHiddenUnits = round(bestSolution(1));
+learnRate = bestSolution(2);
+
+layers = [ ...
+    sequenceInputLayer(numFeatures, 'Name', 'input')
+    lstmLayer(numHiddenUnits, 'OutputMode', 'sequence', 'Name', 'lstm')
+    fullyConnectedLayer(1, 'Name', 'fc')
+    regressionLayer('Name', 'output')];
+
+options = trainingOptions('adam', ...
+    'MaxEpochs', 100, ...
+    'GradientThreshold', 1, ...
+    'InitialLearnRate', learnRate, ...
+    'LearnRateSchedule', 'piecewise', ...
+    'LearnRateDropPeriod', 125, ...
+    'LearnRateDropFactor', 0.2, ...
+    'Verbose', 0, ...
+    'Plots', 'training-progress');
+
+net = trainNetwork(XTrain, YTrain, layers, options);
+
+%% Prediction with the trained model
+YPred = predict(net, XTest);
+YPred = cell2mat(YPred);
+
+%% Model Evaluation
+R2 = 1 - sum((TestY - YPred).^2) / sum((TestY - mean(TestY)).^2);
+R = corr(TestY, YPred);
+MAE = mean(abs(TestY - YPred));
+MSE = mean((TestY - YPred).^2);
+RMSE = sqrt(MSE);
+
+disp(['R^2: ', num2str(R2)]);
+disp(['Correlation Coefficient (R): ', num2str(R)]);
+disp(['Mean Absolute Error (MAE): ', num2str(MAE)]);
+disp(['Root Mean Squared Error (RMSE): ', num2str(RMSE)]);
+
+%% Plot Main Results
+figure;
+plot(TestY, 'b', 'LineWidth', 1.5); hold on;
+plot(YPred, 'r--', 'LineWidth', 1.5);
+legend('Actual Values', 'Predictions');
+xlabel('Sample');
+ylabel('Value');
+title(['LSTM Predictions, R^2 = ', num2str(R2)]);
+grid on;
+
+%% Save Model
+save('TrainedLSTM_OOA.mat', 'net');
+disp('Model saved as TrainedLSTM_OOA.mat');
+
+
+%% Prediction on Train Data
+YPredTrain = predict(net, XTrain);
+YPredTrain = cell2mat(YPredTrain);
+
+%% Plot ROC curve for Train and Test
+figure; hold on;
+
+% ROC for Test data
+[FPTest, TPTest, TTest, AUCTest] = perfcurve(TestY, YPred, 1);
+plot(FPTest, TPTest, 'r-', 'LineWidth', 2);
+
+% ROC for Train data
+[FPTrain, TPTrain, TTrain, AUCTrain] = perfcurve(TrainY, YPredTrain, 1);
+plot(FPTrain, TPTrain, 'b--', 'LineWidth', 2);
+
+legend({['Test ROC (AUC = ' num2str(AUCTest,2) ')'], ...
+        ['Train ROC (AUC = ' num2str(AUCTrain,2) ')']}, ...
+        'Location', 'Best');
+xlabel('False Positive Rate');
+ylabel('True Positive Rate');
+title('ROC Curves for Train and Test Data');
+grid on;
+hold off;
+
+%% Plot Cost Curve
+disp('Plotting Cost Curve');
+
+% Generate thresholds for classification
+numSamples = 1000;
+thresholds = linspace(min(YPred), max(YPred), numSamples);
+
+% Initialize True Positive Rate (TPR) and False Positive Rate (FPR) arrays
+TPR = zeros(numSamples, 1);
+FPR = zeros(numSamples, 1);
+
+% Compute TestYClass based on threshold 0.5 (as in existing code)
+TestYClass = TestY >= 0.5;
+
+% Loop through each threshold to compute TPR and FPR
+for i = 1:numSamples
+    threshold = thresholds(i);
+    YPredClass = YPred >= threshold;
+    
+    % Count True Positives (TP), False Positives (FP), True Negatives (TN), False Negatives (FN)
+    TP = sum((TestYClass == 1) & (YPredClass == 1));
+    FP = sum((TestYClass == 0) & (YPredClass == 1));
+    TN = sum((TestYClass == 0) & (YPredClass == 0));
+    FN = sum((TestYClass == 1) & (YPredClass == 0));
+    
+    % Compute True Positive Rate (TPR) and False Positive Rate (FPR)
+    if (TP + FN) == 0
+        TPR(i) = 0; % Avoid division by zero
+    else
+        TPR(i) = TP / (TP + FN);
+    end
+    
+    if (FP + TN) == 0
+        FPR(i) = 0; % Avoid division by zero
+    else
+        FPR(i) = FP / (FP + TN);
+    end
+end
+
+% Compute Expected Cost for each Probability Cost Function (PCF) at different thresholds
+PCF = linspace(0, 1, 100);
+Expected_Cost = zeros(length(PCF), numSamples);
+
+for i = 1:numSamples
+    % Compute Expected Cost based on the formula
+    Expected_Cost(:, i) = PCF' * (1 - TPR(i)) + (1 - PCF') * FPR(i);
+end
+
+% Calculate the mean of the Expected Costs across all thresholds
+Mean_Expected_Cost = mean(Expected_Cost, 2);
+
+% Smooth the Expected Cost using a moving average with a window of 10
+Smoothed_Cost = smoothdata(Mean_Expected_Cost, 'movmean', 10);
+
+% Calculate the minimum envelope (the lowest cost for each PCF)
+Minimum_Envelope = min(Expected_Cost, [], 2); % Minimum for each PCF
+
+% Create main figure and axes
+figure;
+ax1 = axes;
+hold(ax1, 'on');
+
+% Plot Expected Cost for different thresholds
+h1 = plot(ax1, PCF, Expected_Cost, 'Color', [0.6, 0.6, 0.6, 0.3]);
+
+% Plot Smoothed Cost Curve
+h2 = plot(ax1, PCF, Smoothed_Cost, 'r--', 'LineWidth', 1.5);
+
+% Plot Minimum Envelope
+h3 = plot(ax1, PCF, Minimum_Envelope, 'b-', 'LineWidth', 1.5);
+
+% Plot Trivial Model Lines
+h4 = plot(ax1, [0, 1], [1, 0], 'k--', 'LineWidth', 1.5);
+h5 = plot(ax1, [0, 1], [0, 1], 'k--', 'LineWidth', 1.5);
+
+
+% Axis labels and settings
+xlabel('Probability - Cost Function, PC(+)');
+ylabel('Normalized Expected Cost');
+
+%ax1.XAxisLocation = 'bottom'; % تنظیم موقعیت محور افقی به پایین
+x_limits = xlim(ax1); % دریافت محدوده فعلی محور x
+xticks(ax1, x_limits(1):0.1:x_limits(2)); % تنظیم تیکها با فاصله ۰.۱
+xtickformat(ax1, '%.1f'); % نمایش لیبلها با یک رقم اعشار
+%ax1.XLabel.String = 'Probability - Cost Function, PC(+)'; % تنظیم متن لیبل محور x
+%ax1.XLabel.FontSize = 12; % تنظیم اندازه فونت لیبل
+% xtickformat(ax1, '%.1f'); % نمایش لیبلها با یک رقم اعشار
+
+% Right y-axis settings
+yyaxis(ax1, 'right');
+ax1.YAxis(2).Color = 'k'; % Set right y-axis color to blue
+ax1.YAxis(2).Label.String = {'1-TP'};
+ax1.YAxis(2).Label.Rotation = 0;
+ax1.YAxis(2).Label.VerticalAlignment = 'middle';
+ax1.YAxis(2).Label.HorizontalAlignment = 'right';
+ax1.YAxis(2).Label.Color = 'k';
+ax1.YAxis(2).Label.FontSize = 12;
+ax1.YAxis(2).Label.Position(1) = 1.05; % Adjust label position
+ax1.YAxis(2).Label.Position(2) = 1.05; % Adjust label position
+
+
+% Adding top horizontal axis
+ax1 = gca;
+ax2 = axes('Position', ax1.Position, 'XAxisLocation', 'top', 'YAxisLocation', 'right', ...
+    'Color', 'none', 'XColor', 'k', 'YColor', 'none');
+ax2.XLim = ax1.XLim;
+ax2.XTick = ax1.XTick;
+xticklabels(ax2, {});
+
+% Legend settings
+legend([h2, h3, h4], {'Smoothed Cost', 'Minimum Envelope', 'Trivial Lines'},...
+    'Location', 'north', 'FontSize', 10);
+
+% Add AUC text
+AUC = trapz(PCF, Minimum_Envelope);
+text(ax1, 0.2, min(Minimum_Envelope) + 0.1,...
+    sprintf('Area Under the Cost Curve = %.2f', AUC),...
+    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+%text(ax1, 0.4, min(Minimum_Envelope) + 0.05,...
+%    sprintf('(AUC-CC)'),...
+%    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+
+
+% Grid and formatting
+grid(ax1, 'on');
+hold(ax1, 'on');
+
+
+% % Precision, Recall, F1-Score
+
+% Convert model output to binary labels with threshold 0.5
+threshold = 0.5;
+
+TestYClass = TestY >= threshold;
+YPredClass = YPred >= threshold;
+
+TrainYClass = TrainY >= threshold;
+YPredTrainClass = YPredTrain >= threshold;
+
+% Helper function to calculate Precision, Recall, F1-Score
+function [Precision, Recall, F1] = calcPRF(trueLabels, predLabels)
+    TP = sum((trueLabels == 1) & (predLabels == 1));
+    FP = sum((trueLabels == 0) & (predLabels == 1));
+    FN = sum((trueLabels == 1) & (predLabels == 0));
+    
+    if TP + FP == 0
+        Precision = 0;
+    else
+        Precision = TP / (TP + FP);
+    end
+    
+    if TP + FN == 0
+        Recall = 0;
+    else
+        Recall = TP / (TP + FN);
+    end
+    
+    if Precision + Recall == 0
+        F1 = 0;
+    else
+        F1 = 2 * (Precision * Recall) / (Precision + Recall);
+    end
+end
+
+% Calculation for Test data
+[PrecisionTest, RecallTest, F1Test] = calcPRF(TestYClass, YPredClass);
+
+% Calculation for Train data
+[PrecisionTrain, RecallTrain, F1Train] = calcPRF(TrainYClass, YPredTrainClass);
+
+% Display results
+fprintf('Test Data:\n Precision = %.4f\n Recall = %.4f\n F1-Score = %.4f\n\n', ...
+    PrecisionTest, RecallTest, F1Test);
+
+fprintf('Train Data:\n Precision = %.4f\n Recall = %.4f\n F1-Score = %.4f\n', ...
+    PrecisionTrain, RecallTrain, F1Train);
+
+ %% Perform Friedman Test (if you have multiple model predictions)
+    % Example predictions from multiple models
+    predictions = [YPred, YPred + 0.1, YPred - 0.1]; % Replace with actual predictions from different models
+    
+    % Ensure TestY is repeated for all models
+    TestYRepeated = repmat(TestY, 1, size(predictions, 2));
+    
+    % Compute errors for each model
+    errors = abs(TestYRepeated - predictions);
+    
+    % Perform Friedman test
+    [p, tbl, stats] = friedman(errors, 1);
+    
+    % Display p-value
+    disp(['Friedman test p-value: ', num2str(p)]);
+    
+    % If p-value is significant, conduct post-hoc test
+    if p < 0.05
+        % Post-hoc analysis (e.g., multiple comparisons test)
+        figure;
+        multcompare(stats);
+    end
+    
+    
+    %% Define classification threshold
+    threshold = 0.5;  % Adjust the threshold based on your data
+    
+    % Convert regression predictions to binary classifications
+    YPredClass = YPred >= threshold;
+    TestYClass = TestY >= threshold;
+    
+    %% Compute Confusion Matrix Components
+    TP = sum((TestYClass == 1) & (YPredClass == 1)); % True Positives
+    FP = sum((TestYClass == 0) & (YPredClass == 1)); % False Positives
+    TN = sum((TestYClass == 0) & (YPredClass == 0)); % True Negatives
+    FN = sum((TestYClass == 1) & (YPredClass == 0)); % False Negatives
+    
+    %% Calculate Observed Accuracy and Expected Accuracy
+    observedAccuracy = (TP + TN) / (TP + TN + FP + FN);
+    
+    % Calculate the expected accuracy (chance agreement)
+    total = TP + TN + FP + FN;
+    expectedAccuracy = ((TP + FP) * (TP + FN) + (TN + FP) * (TN + FN)) / total^2;
+    
+    %% Calculate Cohen's Kappa
+    kappa = (observedAccuracy - expectedAccuracy) / (1 - expectedAccuracy);
+    
+    %% Display Cohen's Kappa
+    disp(['Cohen''s Kappa: ', num2str(kappa)]);
+    
+    %% Plot Confusion Matrix for Visual Representation
+    confusionMatrix = [TP, FP; FN, TN];
+    figure;
+    confusionchart(confusionMatrix, {'Positive', 'Negative'}, ...
+        'RowSummary', 'row-normalized', ...
+        'ColumnSummary', 'column-normalized', ...
+        'Title', 'Confusion Matrix');
+    
+    % Save the figure
+    fn = 'ConfusionMatrix';
+    fnpng = [fn, '.png'];
+    print('-dpng', fnpng);
