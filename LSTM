@@ -1,0 +1,671 @@
+  %% Data Preparation
+    % Assuming TrainX, TrainY, TestX, and TestY are your data
+    numFeatures = size(TrainX, 2); % Number of features
+    
+    % Convert data to sequences
+    XTrain = num2cell(TrainX', 1); % Convert data to sequence format, transpose to correct dimensions
+    YTrain = num2cell(TrainY', 1); % Convert labels to sequence format, transpose to correct dimensions
+    XTest = num2cell(TestX', 1); % Convert test data to sequence format
+    
+    %% Define and Train LSTM Model
+    numHiddenUnits = 100; % Number of LSTM hidden units
+    numClasses = 1; % Number of outputs
+    
+    % Define LSTM layers
+    layers = [ ...
+        sequenceInputLayer(numFeatures, 'Name', 'input')
+        lstmLayer(numHiddenUnits, 'OutputMode', 'sequence', 'Name', 'lstm')
+        fullyConnectedLayer(numClasses, 'Name', 'fc')
+        regressionLayer('Name', 'output')];
+    
+    % Training options
+    options = trainingOptions('adam', ...
+        'MaxEpochs', 100, ...
+        'GradientThreshold', 1, ...
+        'InitialLearnRate', 0.01, ...
+        'LearnRateSchedule', 'piecewise', ...
+        'LearnRateDropPeriod', 125, ...
+        'LearnRateDropFactor', 0.2, ...
+        'Verbose', 0, ...
+        'Plots', 'training-progress');
+    
+    % Train the model
+    net = trainNetwork(XTrain, YTrain, layers, options);
+    
+    %% Predict with LSTM Model
+    YPred = predict(net, XTest);
+    
+    % Convert predictions to array
+    YPred = cell2mat(YPred);
+    
+    %% Evaluate Model
+    % Calculate R^2
+    R2 = 1 - sum((TestY - YPred).^2) / sum((TestY - mean(TestY)).^2);
+    
+    % Calculate Correlation Coefficient (R)
+    R = corr(TestY, YPred);
+    
+    % Calculate Mean Absolute Error (MAE)
+    MAE = mean(abs(TestY - YPred));
+    
+    % Calculate Mean Squared Error (MSE)
+    MSE = mean((TestY - YPred).^2);
+    
+    % Calculate Root Mean Squared Error (RMSE)
+    RMSE = sqrt(MSE);
+    
+    % Display evaluation metrics
+    disp(['R^2: ', num2str(R2)]);
+    disp(['Correlation Coefficient (R): ', num2str(R)]);
+    disp(['Mean Absolute Error (MAE): ', num2str(MAE)]);
+    disp(['Root Mean Squared Error (RMSE): ', num2str(RMSE)]);
+    
+    %% Plot Results
+    % Plot predictions versus actual values
+    figure;
+    plot(TestY, 'b', 'LineWidth', 1.5); % Actual values
+    hold on;
+    plot(YPred, 'r--', 'LineWidth', 1.5); % Predictions
+    legend('Actual Values', 'Predictions');
+    xlabel('Sample');
+    ylabel('Value');
+    title(['LSTM Predictions, R^2 = ', num2str(R2)]);
+    grid on;
+    drawnow;
+    fn = 'LSTM_Predictions';
+    fnpng = [fn, '.png'];
+    print('-dpng', fnpng);
+    
+    % Plot MAE and MSE
+    disp('Plotting Error Metrics')
+    
+    figure;
+    bar([MAE, MSE]);
+    set(gca, 'XTickLabel', {'MAE', 'MSE'});
+    xlabel('Error Metric', 'FontSize', 30);
+    ylabel('Value', 'FontSize', 30);
+    title('Error Metrics', 'FontSize', 30);
+    set(gca, 'FontSize', 16);
+    grid on;
+    drawnow;
+    
+    fn = 'ErrorMetrics';
+    fnpng = [fn, '.png'];
+    print('-dpng', fnpng);
+    
+    %% Save the trained network
+    save('TrainedLSTM.mat', 'net');
+    disp('Model has been saved to TrainedLSTM.mat');
+    
+    %% Plot ROC Curve
+    disp('Plotting ROC Curve')
+    
+    % Calculate ROC curve and AUC
+    [Xroc, Yroc, ~, AUC] = perfcurve(TestY, YPred, 1); % '1' is the positive class
+    
+    figure;
+    plot(Xroc, Yroc, 'b-', 'LineWidth', 2);
+    xlabel('False Positive Rate');
+    ylabel('True Positive Rate');
+    title(['ROC Curve (AUC = ', num2str(AUC), ')']);
+    grid on;
+    drawnow;
+    
+    fn = 'ROC_Curve';
+    fnpng = [fn, '.png'];
+    print('-dpng', fnpng);
+    
+    %% Perform Friedman Test (if you have multiple model predictions)
+    % Example predictions from multiple models
+    predictions = [YPred, YPred + 0.1, YPred - 0.1]; % Replace with actual predictions from different models
+    
+    % Ensure TestY is repeated for all models
+    TestYRepeated = repmat(TestY, 1, size(predictions, 2));
+    
+    % Compute errors for each model
+    errors = abs(TestYRepeated - predictions);
+    
+    % Perform Friedman test
+    [p, tbl, stats] = friedman(errors, 1);
+    
+    % Display p-value
+    disp(['Friedman test p-value: ', num2str(p)]);
+    
+    % If p-value is significant, conduct post-hoc test
+    if p < 0.05
+        % Post-hoc analysis (e.g., multiple comparisons test)
+        figure;
+        multcompare(stats);
+    end
+    
+    %% Define classification threshold
+    threshold = 0.5;  % Adjust the threshold based on your data
+    
+    % Convert regression predictions to binary classifications
+    YPredClass = YPred >= threshold;
+    TestYClass = TestY >= threshold;
+    
+    %% Compute Confusion Matrix Components
+    TP = sum((TestYClass == 1) & (YPredClass == 1)); % True Positives
+    FP = sum((TestYClass == 0) & (YPredClass == 1)); % False Positives
+    TN = sum((TestYClass == 0) & (YPredClass == 0)); % True Negatives
+    FN = sum((TestYClass == 1) & (YPredClass == 0)); % False Negatives
+    
+    %% Calculate Observed Accuracy and Expected Accuracy
+    observedAccuracy = (TP + TN) / (TP + TN + FP + FN);
+    
+    % Calculate the expected accuracy (chance agreement)
+    total = TP + TN + FP + FN;
+    expectedAccuracy = ((TP + FP) * (TP + FN) + (TN + FP) * (TN + FN)) / total^2;
+    
+    %% Calculate Cohen's Kappa
+    kappa = (observedAccuracy - expectedAccuracy) / (1 - expectedAccuracy);
+    
+    %% Display Cohen's Kappa
+    disp(['Cohen''s Kappa: ', num2str(kappa)]);
+    
+    %% Plot Confusion Matrix for Visual Representation
+    confusionMatrix = [TP, FP; FN, TN];
+    figure;
+    confusionchart(confusionMatrix, {'Positive', 'Negative'}, ...
+        'RowSummary', 'row-normalized', ...
+        'ColumnSummary', 'column-normalized', ...
+        'Title', 'Confusion Matrix');
+    
+    % Save the figure
+    fn = 'ConfusionMatrix';
+    fnpng = [fn, '.png'];
+    print('-dpng', fnpng);
+    
+    %% Compute Precision, Recall, and F1-Score
+    precision = TP / (TP + FP);
+    recall = TP / (TP + FN);
+    F1 = 2 * (precision * recall) / (precision + recall);
+    
+    %% Display Precision, Recall, and F1-Score
+    disp(['Precision: ', num2str(precision)]);
+    disp(['Recall: ', num2str(recall)]);
+    disp(['F1-Score: ', num2str(F1)]);
+    
+    %% Plot Precision, Recall, and F1-Score
+    disp('Plotting Precision, Recall, and F1-Score');
+    
+    metrics = [precision, recall, F1];
+    figure;
+    bar(metrics);
+    set(gca, 'XTickLabel', {'Precision', 'Recall', 'F1-Score'});
+    xlabel('Metric', 'FontSize', 30);
+    ylabel('Value', 'FontSize', 30);
+    title('Precision, Recall, and F1-Score', 'FontSize', 30);
+    set(gca, 'FontSize', 16);
+    grid on;
+    drawnow;
+    
+    % Save the plot
+    fn = 'Precision_Recall_F1';
+    fnpng = [fn, '.png'];
+    print('-dpng', fnpng);
+
+
+    %% Plot Lift Curve
+disp('Plotting Lift Curve');
+
+% Sort the predictions and actual labels based on predicted probabilities
+[~, sortIdx] = sort(YPred, 'descend');
+sortedTestYClass = TestYClass(sortIdx); % Sort actual classes based on predicted probabilities
+
+% Calculate cumulative true positives and total samples
+cumulativeTP = cumsum(sortedTestYClass); % Cumulative sum of true positives
+cumulativeSamples = (1:length(sortedTestYClass))'; % Number of total samples considered
+
+% Calculate lift: true positive rate compared to random chance
+lift = cumulativeTP ./ cumulativeSamples;
+
+% Calculate baseline lift (random chance)
+baselineLift = sum(TestYClass) / length(TestYClass); % Overall positive rate in the data
+
+% Plot lift curve
+figure;
+plot(cumulativeSamples, lift, 'b-', 'LineWidth', 2);
+hold on;
+plot(cumulativeSamples, repmat(baselineLift, length(cumulativeSamples), 1), 'r--', 'LineWidth', 2); % Baseline
+legend('Lift Curve', 'Baseline');
+xlabel('Number of Samples');
+ylabel('Lift');
+title('Lift Curve');
+grid on;
+drawnow;
+
+% Save the plot
+fn = 'Lift_Curve';
+fnpng = [fn, '.png'];
+print('-dpng', fnpng);
+
+
+%% Plot Cost Curve
+disp('Plotting Cost Curve');
+
+% Generate thresholds for classification
+numSamples = 1000;
+thresholds = linspace(min(YPred), max(YPred), numSamples);
+
+% Initialize True Positive Rate (TPR) and False Positive Rate (FPR) arrays
+TPR = zeros(numSamples, 1);
+FPR = zeros(numSamples, 1);
+
+% Compute TestYClass based on threshold 0.5 (as in existing code)
+TestYClass = TestY >= 0.5;
+
+% Loop through each threshold to compute TPR and FPR
+for i = 1:numSamples
+    threshold = thresholds(i);
+    YPredClass = YPred >= threshold;
+    
+    % Count True Positives (TP), False Positives (FP), True Negatives (TN), False Negatives (FN)
+    TP = sum((TestYClass == 1) & (YPredClass == 1));
+    FP = sum((TestYClass == 0) & (YPredClass == 1));
+    TN = sum((TestYClass == 0) & (YPredClass == 0));
+    FN = sum((TestYClass == 1) & (YPredClass == 0));
+    
+    % Compute True Positive Rate (TPR) and False Positive Rate (FPR)
+    if (TP + FN) == 0
+        TPR(i) = 0; % Avoid division by zero
+    else
+        TPR(i) = TP / (TP + FN);
+    end
+    
+    if (FP + TN) == 0
+        FPR(i) = 0; % Avoid division by zero
+    else
+        FPR(i) = FP / (FP + TN);
+    end
+end
+
+% Compute Expected Cost for each Probability Cost Function (PCF) at different thresholds
+PCF = linspace(0, 1, 100);
+Expected_Cost = zeros(length(PCF), numSamples);
+
+for i = 1:numSamples
+    % Compute Expected Cost based on the formula
+    Expected_Cost(:, i) = PCF' * (1 - TPR(i)) + (1 - PCF') * FPR(i);
+end
+
+% Calculate the mean of the Expected Costs across all thresholds
+Mean_Expected_Cost = mean(Expected_Cost, 2);
+
+% Smooth the Expected Cost using a moving average with a window of 10
+Smoothed_Cost = smoothdata(Mean_Expected_Cost, 'movmean', 10);
+
+% Calculate the minimum envelope (the lowest cost for each PCF)
+Minimum_Envelope = min(Expected_Cost, [], 2); % Minimum for each PCF
+
+% Create main figure and axes
+figure;
+ax1 = axes;
+hold(ax1, 'on');
+
+% Plot Expected Cost for different thresholds
+h1 = plot(ax1, PCF, Expected_Cost, 'Color', [0.6, 0.6, 0.6, 0.3]);
+
+% Plot Smoothed Cost Curve
+h2 = plot(ax1, PCF, Smoothed_Cost, 'r--', 'LineWidth', 1.5);
+
+% Plot Minimum Envelope
+h3 = plot(ax1, PCF, Minimum_Envelope, 'b-', 'LineWidth', 1.5);
+
+% Plot Trivial Model Lines
+h4 = plot(ax1, [0, 1], [1, 0], 'k--', 'LineWidth', 1.5);
+h5 = plot(ax1, [0, 1], [0, 1], 'k--', 'LineWidth', 1.5);
+
+% Axis labels and settings
+xlabel('Probability - Cost Function, PC(+)');
+ylabel('Normalized Expected Cost');
+
+%ax1.XAxisLocation = 'bottom'; 
+x_limits = xlim(ax1); %
+xticks(ax1, x_limits(1):0.1:x_limits(2)); % 
+xtickformat(ax1, '%.1f'); %
+%ax1.XLabel.String = 'Probability - Cost Function, PC(+)';
+%ax1.XLabel.FontSize = 12; 
+% xtickformat(ax1, '%.1f');
+
+% Right y-axis settings
+yyaxis(ax1, 'right');
+ax1.YAxis(2).Color = 'k'; % Set right y-axis color to blue
+ax1.YAxis(2).Label.String = {'1-TP'};
+ax1.YAxis(2).Label.Rotation = 0;
+ax1.YAxis(2).Label.VerticalAlignment = 'middle';
+ax1.YAxis(2).Label.HorizontalAlignment = 'right';
+ax1.YAxis(2).Label.Color = 'k';
+ax1.YAxis(2).Label.FontSize = 12;
+ax1.YAxis(2).Label.Position(1) = 1.05; % Adjust label position
+ax1.YAxis(2).Label.Position(2) = 1.05; % Adjust label position
+
+% اضافه کردن محور افقی بالا
+ax1 = gca;
+ax2 = axes('Position', ax1.Position, 'XAxisLocation', 'top', 'YAxisLocation', 'right', ...
+    'Color', 'none', 'XColor', 'k', 'YColor', 'none');
+ax2.XLim = ax1.XLim;
+ax2.XTick = ax1.XTick;
+xticklabels(ax2, {});
+
+% Legend settings
+legend([h2, h3, h4], {'Smoothed Cost', 'Minimum Envelope', 'Trivial Lines'},...
+    'Location', 'north', 'FontSize', 10);
+
+% Add AUC text
+AUC = trapz(PCF, Minimum_Envelope);
+text(ax1, 0.2, min(Minimum_Envelope) + 0.1,...
+    sprintf('Area Under the Cost Curve = %.2f', AUC),...
+    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+%text(ax1, 0.4, min(Minimum_Envelope) + 0.05,...
+%    sprintf('(AUC-CC)'),...
+%    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+
+% Grid and formatting
+grid(ax1, 'on');
+hold(ax1, 'on');
+
+% Prediction on training data (Train)
+YPredTrain = predict(net, XTrain);
+YPredTrain = cell2mat(YPredTrain);
+
+% If the output is continuous, convert it to probability or classification score
+% (Assuming the output is the probability of the positive class)
+% Apply the conversion here if needed
+
+% Plot ROC for the training data
+[Xtrain_ROC, Ytrain_ROC, Ttrain, AUCtrain] = perfcurve(cell2mat(YTrain), YPredTrain, 1);
+
+% Plot ROC for the test data
+[Xtest_ROC, Ytest_ROC, Ttest, AUCtest] = perfcurve(TestY, YPred, 1);
+
+figure;
+plot(Xtrain_ROC, Ytrain_ROC, 'b-', 'LineWidth', 2); hold on;
+plot(Xtest_ROC, Ytest_ROC, 'r--', 'LineWidth', 2);
+xlabel('False Positive Rate');
+ylabel('True Positive Rate');
+title('ROC Curve for Train (Blue) and Test (Red)');
+legend(['Train AUC = ' num2str(AUCtrain)], ['Test AUC = ' num2str(AUCtest)], 'Location', 'Best');
+grid on;
+
+%% Plot Cost Curve
+disp('Plotting Cost Curve');
+
+% Generate thresholds for classification
+numSamples = 1000;
+thresholds = linspace(min(YPred), max(YPred), numSamples);
+
+% Initialize True Positive Rate (TPR) and False Positive Rate (FPR) arrays
+TPR = zeros(numSamples, 1);
+FPR = zeros(numSamples, 1);
+
+% Compute TestYClass based on threshold 0.5 (as in existing code)
+TestYClass = TestY >= 0.5;
+
+% Loop through each threshold to compute TPR and FPR
+for i = 1:numSamples
+    threshold = thresholds(i);
+    YPredClass = YPred >= threshold;
+    
+    % Count True Positives (TP), False Positives (FP), True Negatives (TN), False Negatives (FN)
+    TP = sum((TestYClass == 1) & (YPredClass == 1));
+    FP = sum((TestYClass == 0) & (YPredClass == 1));
+    TN = sum((TestYClass == 0) & (YPredClass == 0));
+    FN = sum((TestYClass == 1) & (YPredClass == 0));
+    
+    % Compute True Positive Rate (TPR) and False Positive Rate (FPR)
+    if (TP + FN) == 0
+        TPR(i) = 0; % Avoid division by zero
+    else
+        TPR(i) = TP / (TP + FN);
+    end
+    
+    if (FP + TN) == 0
+        FPR(i) = 0; % Avoid division by zero
+    else
+        FPR(i) = FP / (FP + TN);
+    end
+end
+
+% Compute Expected Cost for each Probability Cost Function (PCF) at different thresholds
+PCF = linspace(0, 1, 100);
+Expected_Cost = zeros(length(PCF), numSamples);
+
+for i = 1:numSamples
+    % Compute Expected Cost based on the formula
+    Expected_Cost(:, i) = PCF' * (1 - TPR(i)) + (1 - PCF') * FPR(i);
+end
+
+% Calculate the mean of the Expected Costs across all thresholds
+Mean_Expected_Cost = mean(Expected_Cost, 2);
+
+% Smooth the Expected Cost using a moving average with a window of 10
+Smoothed_Cost = smoothdata(Mean_Expected_Cost, 'movmean', 10);
+
+% Calculate the minimum envelope (the lowest cost for each PCF)
+Minimum_Envelope = min(Expected_Cost, [], 2); % Minimum for each PCF
+
+% Create main figure and axes
+figure;
+ax1 = axes;
+hold(ax1, 'on');
+
+% Plot Expected Cost for different thresholds
+h1 = plot(ax1, PCF, Expected_Cost, 'Color', [0.6, 0.6, 0.6, 0.3]);
+
+% Plot Smoothed Cost Curve
+h2 = plot(ax1, PCF, Smoothed_Cost, 'r--', 'LineWidth', 1.5);
+
+% Plot Minimum Envelope
+h3 = plot(ax1, PCF, Minimum_Envelope, 'b-', 'LineWidth', 1.5);
+
+% Plot Trivial Model Lines
+h4 = plot(ax1, [0, 1], [1, 0], 'k--', 'LineWidth', 1.5);
+h5 = plot(ax1, [0, 1], [0, 1], 'k--', 'LineWidth', 1.5);
+
+% Axis labels and settings
+xlabel('Probability - Cost Function, PC(+)');
+ylabel('Normalized Expected Cost');
+
+%ax1.XAxisLocation = 'bottom'; % تنظیم موقعیت محور افقی به پایین
+x_limits = xlim(ax1); % دریافت محدوده فعلی محور x
+xticks(ax1, x_limits(1):0.1:x_limits(2)); % تنظیم تیکها با فاصله ۰.۱
+xtickformat(ax1, '%.1f'); % نمایش لیبلها با یک رقم اعشار
+%ax1.XLabel.String = 'Probability - Cost Function, PC(+)'; % تنظیم متن لیبل محور x
+%ax1.XLabel.FontSize = 12; % تنظیم اندازه فونت لیبل
+% xtickformat(ax1, '%.1f'); % نمایش لیبلها با یک رقم اعشار
+
+% Right y-axis settings
+yyaxis(ax1, 'right');
+ax1.YAxis(2).Color = 'k'; % Set right y-axis color to blue
+ax1.YAxis(2).Label.String = {'1-TP'};
+ax1.YAxis(2).Label.Rotation = 0;
+ax1.YAxis(2).Label.VerticalAlignment = 'middle';
+ax1.YAxis(2).Label.HorizontalAlignment = 'right';
+ax1.YAxis(2).Label.Color = 'k';
+ax1.YAxis(2).Label.FontSize = 12;
+ax1.YAxis(2).Label.Position(1) = 1.05; % Adjust label position
+ax1.YAxis(2).Label.Position(2) = 1.05; % Adjust label position
+
+% اضافه کردن محور افقی بالا
+ax1 = gca;
+ax2 = axes('Position', ax1.Position, 'XAxisLocation', 'top', 'YAxisLocation', 'right', ...
+    'Color', 'none', 'XColor', 'k', 'YColor', 'none');
+ax2.XLim = ax1.XLim;
+ax2.XTick = ax1.XTick;
+xticklabels(ax2, {});
+
+% Legend settings
+legend([h2, h3, h4], {'Smoothed Cost', 'Minimum Envelope', 'Trivial Lines'},...
+    'Location', 'north', 'FontSize', 10);
+
+% Add AUC text
+AUC = trapz(PCF, Minimum_Envelope);
+text(ax1, 0.2, min(Minimum_Envelope) + 0.1,...
+    sprintf('Area Under the Cost Curve = %.2f', AUC),...
+    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+%text(ax1, 0.4, min(Minimum_Envelope) + 0.05,...
+%    sprintf('(AUC-CC)'),...
+%    'Color', 'b', 'FontSize', 12, 'FontWeight', 'normal');
+
+% Grid and formatting
+grid(ax1, 'on');
+hold(ax1, 'on');
+
+
+%%  ROC Curves 
+
+% تبدیل مقادیر واقعی به کلاس (Threshold = 0.5)
+TrainYClass = TrainY >= 0.5;
+TestYClass  = TestY  >= 0.5;
+
+% پیش‌بینی برای Train
+XTrainCell = num2cell(TrainX',1);
+YPredTrain = cell2mat(predict(net, XTrainCell));
+
+% پیش‌بینی برای Test (قبلاً محاسبه شده)
+YPredTest = YPred;
+
+% محاسبه TPR و FPR برای Train و Test
+[TrainFPR, TrainTPR, ~, TrainAUC] = perfcurve(TrainYClass, YPredTrain, 1);
+[TestFPR, TestTPR, ~, TestAUC]    = perfcurve(TestYClass, YPredTest, 1);
+
+%% ======= 1. نمودار ROC کلی =======
+figure;
+plot(TestFPR, TestTPR, 'b-', 'LineWidth', 2);
+hold on;
+plot([0 1], [0 1], 'k--'); % خط تصادفی
+xlabel('False Positive Rate');
+ylabel('True Positive Rate');
+title('Overall ROC Curve (Test Data)');
+legend(sprintf('Test ROC (AUC = %.2f)', TestAUC), 'Random', 'Location', 'southeast');
+grid on;
+
+%% ======= 2. نمودار ROC برای Train و Test =======
+figure;
+plot(TrainFPR, TrainTPR, 'g-', 'LineWidth', 2);
+hold on;
+plot(TestFPR, TestTPR, 'b-', 'LineWidth', 2);
+plot([0 1], [0 1], 'k--'); % خط تصادفی
+xlabel('False Positive Rate');
+ylabel('True Positive Rate');
+title('ROC Curves for Train and Test');
+legend(sprintf('Train ROC (AUC = %.2f)', TrainAUC), ...
+       sprintf('Test ROC (AUC = %.2f)', TestAUC), ...
+       'Random', 'Location', 'southeast');
+grid on;
+
+
+%%  Additional Evaluation Metrics 
+
+%% Define classification threshold
+threshold = mean(YTestVec);  % می‌توانید براساس داده‌ها تنظیم کنید
+
+% Convert regression predictions to binary classes
+YPredClass = YPred >= threshold;
+TestYClass = YTestVec >= threshold;
+
+%% Compute Confusion Matrix Components
+TP = sum((TestYClass == 1) & (YPredClass == 1));
+FP = sum((TestYClass == 0) & (YPredClass == 1));
+TN = sum((TestYClass == 0) & (YPredClass == 0));
+FN = sum((TestYClass == 1) & (YPredClass == 0));
+
+%% Cohen's Kappa
+observedAccuracy = (TP + TN) / (TP + TN + FP + FN);
+total = TP + TN + FP + FN;
+expectedAccuracy = ((TP + FP)*(TP + FN) + (TN + FP)*(TN + FN)) / total^2;
+kappa = (observedAccuracy - expectedAccuracy) / (1 - expectedAccuracy);
+disp(['Cohen''s Kappa: ', num2str(kappa)]);
+
+%% Precision, Recall, F1-Score
+precision = TP / (TP + FP);
+recall    = TP / (TP + FN);
+F1        = 2 * (precision * recall) / (precision + recall);
+
+disp(['Precision: ', num2str(precision)]);
+disp(['Recall: ', num2str(recall)]);
+disp(['F1-Score: ', num2str(F1)]);
+
+%% Plot Precision, Recall, F1-Score
+metrics = [precision, recall, F1];
+figure;
+bar(metrics);
+set(gca, 'XTickLabel', {'Precision','Recall','F1-Score'});
+xlabel('Metric'); ylabel('Value');
+title('Classification Metrics');
+grid on;
+
+%% Friedman Test (for comparing multiple model predictions)
+% Example: compare current model with small variations (replace with real models)
+predictions = [YPred, YPred + 0.05, YPred - 0.05];  % replace with actual other model predictions
+YTestRepeated = repmat(YTestVec, 1, size(predictions,2));
+errors = abs(YTestRepeated - predictions);  % compute errors for each model
+[p, tbl, stats] = friedman(errors, 1);
+disp(['Friedman test p-value: ', num2str(p)]);
+
+% If significant, perform post-hoc multiple comparisons
+if p < 0.05
+    figure;
+    multcompare(stats);
+end
+
+%%  Evaluation Metrics 
+% Confusion matrix components
+TP = sum((TestYClass == 1) & (YPredClass == 1));
+FP = sum((TestYClass == 0) & (YPredClass == 1));
+TN = sum((TestYClass == 0) & (YPredClass == 0));
+FN = sum((TestYClass == 1) & (YPredClass == 0));
+
+% Derived totals
+total = TP + TN + FP + FN;
+
+% Metrics
+ACC   = (TP + TN) / total;                          % Accuracy
+PPV   = TP / (TP + FP);                             % Precision (Positive Predictive Value)
+TPR   = TP / (TP + FN);                             % Recall / Sensitivity
+TNR   = TN / (TN + FP);                             % Specificity
+F1    = 2 * (PPV * TPR) / (PPV + TPR);              % F1 Score
+AUC   = (TP + TN) / total;                          % (Approx for binary hard labels)
+
+FPR   = FP / (FP + TN);                             % False Positive Rate
+TS    = TP / (TP + FN + FP);                        % Threat Score (CSI)
+NPV   = TN / (TN + FN);                             % Negative Predictive Value
+FNR   = FN / (TP + FN);                             % False Negative Rate
+FDR   = FP / (FP + TP);                             % False Discovery Rate
+FOR   = FN / (FN + TN);                             % False Omission Rate
+
+% Prevalence Threshold (PT)
+PT = (sqrt(TPR * (-TNR + 1)) + TNR - 1) / (TPR + TNR - 1);
+
+% Cohen's Kappa
+Pe = ((TP + FP)*(TP + FN) + (TN + FP)*(TN + FN)) / total^2;
+Kappa = (ACC - Pe) / (1 - Pe);
+
+% Misclassification Rate
+MR = (FP + FN) / total;
+
+% Likelihood Ratios
+PLR = TPR / (1 - TNR);                              % Positive Likelihood Ratio
+NLR = (1 - TPR) / TNR;                              % Negative Likelihood Ratio
+
+% Balanced Accuracy
+BA = (TPR + TNR) / 2;
+
+% Fowlkes–Mallows Index
+FMI = sqrt(PPV * TPR);
+
+% Discrimination Power (DP)
+DP = (sqrt(3)/pi) * ( log10(TPR/(1-TPR)) + log10(TNR/(1-TNR)) );
+
+% Matthews Correlation Coefficient
+MCC = ((TP * TN) - (FP * FN)) / sqrt((TP+FP)*(TP+FN)*(TN+FP)*(TN+FN));
+
+%%  Display Results 
+disp('=== Evaluation Metrics ===');
+fprintf('Threat Score (TS / CSI): %.4f\n', TS);
+fprintf('Positive Likelihood Ratio (PLR): %.4f\n', PLR);
+fprintf('Negative Likelihood Ratio (NLR): %.4f\n', NLR);
+fprintf('Balanced Accuracy (BA): %.4f\n', BA);
+fprintf('Matthews Corr. Coefficient (MCC): %.4f\n', MCC);
